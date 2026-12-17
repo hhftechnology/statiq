@@ -153,12 +153,12 @@ func New(_ context.Context, _ http.Handler, config *Config, _ string) (http.Hand
 		if _, duplicate := h.cache[key]; duplicate {
 			return nil, fmt.Errorf("statiq: duplicate cacheControl key %q", key)
 		}
-		if strings.ContainsAny(value, "\r\n") {
+		if !validFieldValue(value) {
 			return nil, errors.New("statiq: invalid cacheControl header")
 		}
 		h.cache[key] = value
 	}
-	if strings.ContainsAny(h.defaultCC, "\r\n") {
+	if !validFieldValue(h.defaultCC) {
 		return nil, errors.New("statiq: invalid defaultCacheControl header")
 	}
 	h.indexFiles = append([]string(nil), config.IndexFiles...)
@@ -166,7 +166,7 @@ func New(_ context.Context, _ http.Handler, config *Config, _ string) (http.Hand
 		h.indexFiles = []string{"index.html", "index.htm"}
 	}
 	for _, name := range h.indexFiles {
-		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\:`) {
+		if name == "" || name == "." || name == ".." || strings.Contains(name, "/") || !validServedName(name) {
 			return nil, fmt.Errorf("statiq: indexFiles entry %q must be a plain file name", name)
 		}
 	}
@@ -243,7 +243,7 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	defer closeReadFile(f)
 
 	if !info.IsDir() {
-		h.serveFile(rw, req, f, info, "", http.StatusOK)
+		h.serveFile(rw, req, f, info, path.Base(upath), "", http.StatusOK)
 		return
 	}
 
@@ -273,15 +273,15 @@ func (h *handler) serveIndex(rw http.ResponseWriter, req *http.Request, dir stri
 
 // serveFile writes one regular file. An empty cache value means "derive it
 // from the configuration"; callers override it for error and fallback pages.
-func (h *handler) serveFile(rw http.ResponseWriter, req *http.Request, f http.File, info fs.FileInfo, cache string, status int) {
+func (h *handler) serveFile(rw http.ResponseWriter, req *http.Request, f http.File, info fs.FileInfo, name, cache string, status int) {
 	if cache == "" {
-		cache = h.cacheControlFor(info.Name())
+		cache = h.cacheControlFor(name)
 	}
 
 	header := rw.Header()
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Cache-Control", cache)
-	header.Set("Content-Type", contentType(info.Name()))
+	header.Set("Content-Type", contentType(name))
 
 	if status != http.StatusOK {
 		// Error and fallback pages keep the status they were chosen for.
@@ -298,7 +298,7 @@ func (h *handler) serveFile(rw http.ResponseWriter, req *http.Request, f http.Fi
 	}
 
 	header.Set("ETag", etagFor(info))
-	http.ServeContent(rw, req, info.Name(), info.ModTime(), f)
+	http.ServeContent(rw, req, name, info.ModTime(), f)
 }
 
 // notFound handles a path that does not resolve to a file.
@@ -309,8 +309,14 @@ func (h *handler) notFound(rw http.ResponseWriter, req *http.Request, upath stri
 	}
 	// Inaccessible paths must look the same as missing paths, including any
 	// configured custom page or SPA fallback.
-	if h.spa && h.spaFallback(upath, req) && h.serveNamed(rw, req, h.spaIndex, http.StatusOK, "private, no-cache") {
-		return
+	if h.spa && h.spaFallback(upath, req) {
+		cache := h.cacheOverrideFor(h.spaIndex)
+		if cache == "" {
+			cache = "private, no-cache"
+		}
+		if h.serveNamed(rw, req, h.spaIndex, http.StatusOK, cache) {
+			return
+		}
 	}
 	if h.errorPage != "" && h.serveNamed(rw, req, h.errorPage, http.StatusNotFound, "no-store") {
 		return
@@ -331,26 +337,14 @@ func (h *handler) serveNamed(rw http.ResponseWriter, req *http.Request, name str
 		return false
 	}
 
-	h.serveFile(rw, req, f, info, cache, status)
+	h.serveFile(rw, req, f, info, path.Base(name), cache, status)
 	return true
 }
 
 // spaFallback decides whether a miss should return the SPA shell. Assets and
 // API calls must keep their 404 so a broken bundle is visible in the console.
 func (h *handler) spaFallback(upath string, req *http.Request) bool {
-	acceptsHTML := false
-	for _, item := range strings.Split(req.Header.Get("Accept"), ",") {
-		media, params, err := mime.ParseMediaType(item)
-		if err != nil || media != "text/html" {
-			continue
-		}
-		q := params["q"]
-		weight, qErr := strconv.ParseFloat(q, 64)
-		if q == "" || (qErr == nil && weight > 0 && weight <= 1) {
-			acceptsHTML = true
-		}
-	}
-	if !acceptsHTML {
+	if !acceptsHTML(req.Header.Values("Accept")) {
 		return false
 	}
 	for _, prefix := range h.spaExclude {
@@ -361,11 +355,62 @@ func (h *handler) spaFallback(upath string, req *http.Request) bool {
 	return !strings.Contains(path.Base(upath), ".")
 }
 
+func acceptsHTML(fields []string) bool {
+	for _, field := range fields {
+		for _, item := range strings.Split(field, ",") {
+			media, params, err := mime.ParseMediaType(item)
+			if err != nil || media != "text/html" {
+				continue
+			}
+			q, present := params["q"]
+			if !present || positiveQValue(q) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func positiveQValue(q string) bool {
+	if len(q) == 0 || (q[0] != '0' && q[0] != '1') {
+		return false
+	}
+	if len(q) == 1 {
+		return q[0] == '1'
+	}
+	if len(q) > 5 || q[1] != '.' {
+		return false
+	}
+	positive := q[0] == '1'
+	for _, digit := range q[2:] {
+		if digit < '0' || digit > '9' || (q[0] == '1' && digit != '0') {
+			return false
+		}
+		positive = positive || digit != '0'
+	}
+	return positive
+}
+
+// validServedName keeps the listing and file-open name policies in agreement.
+func validServedName(name string) bool {
+	return !strings.ContainsAny(name, "\\:\x00")
+}
+
+func validFieldValue(value string) bool {
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if (b < 0x20 && b != '\t') || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // open is the sole file access path. Serve only operator-managed trees that
 // cannot be modified by untrusted writers during resolution and opening.
 func (h *handler) open(name string) (*os.File, fs.FileInfo, error) {
 	relative := strings.TrimPrefix(name, "/")
-	if strings.ContainsAny(relative, "\\:\x00") {
+	if !validServedName(relative) {
 		return nil, nil, fs.ErrPermission
 	}
 	lexical := filepath.Join(h.root, filepath.FromSlash(relative))
@@ -374,8 +419,13 @@ func (h *handler) open(name string) (*os.File, fs.FileInfo, error) {
 		// Broken or unresolvable links are unavailable site content.
 		return nil, nil, fs.ErrNotExist
 	}
-	if !withinRoot(h.root, resolved) || (h.noSymlinks && lexical != resolved) {
+	if !withinRoot(h.root, resolved) {
 		return nil, nil, fs.ErrPermission
+	}
+	if h.noSymlinks && relative != "" {
+		if err = requirePlainComponents(h.root, relative); err != nil {
+			return nil, nil, err
+		}
 	}
 	info, err := os.Stat(resolved) // #nosec G703 -- canonical path was verified relative to the operator-owned root above.
 	if err != nil {
@@ -394,6 +444,24 @@ func (h *handler) open(name string) (*os.File, fs.FileInfo, error) {
 		return nil, nil, err
 	}
 	return file, info, nil
+}
+
+// Check link metadata rather than path spellings, which can differ even
+// for ordinary files on case-insensitive filesystems.
+func requirePlainComponents(root, relative string) error {
+	full := root
+	parts := strings.Split(relative, "/")
+	for i, part := range parts {
+		full = filepath.Join(full, part)
+		info, err := os.Lstat(full) // #nosec G703 -- checks components of a rooted URL path confined before this call.
+		if err != nil {
+			return err
+		}
+		if info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 || (i < len(parts)-1 && !info.IsDir()) {
+			return fs.ErrNotExist
+		}
+	}
+	return nil
 }
 
 func withinRoot(root, target string) bool {
@@ -419,7 +487,7 @@ func (h *handler) checkPage(name string) error {
 	return nil
 }
 
-func (h *handler) cacheControlFor(name string) string {
+func (h *handler) cacheOverrideFor(name string) string {
 	ext := strings.ToLower(filepath.Ext(name))
 	if v, ok := h.cache[ext]; ok && v != "" {
 		return v
@@ -427,9 +495,14 @@ func (h *handler) cacheControlFor(name string) string {
 	if v, ok := h.cache["*"]; ok && v != "" {
 		return v
 	}
-	if h.defaultCC != "" {
-		return h.defaultCC
+	return h.defaultCC
+}
+
+func (h *handler) cacheControlFor(name string) string {
+	if policy := h.cacheOverrideFor(name); policy != "" {
+		return policy
 	}
+	ext := strings.ToLower(filepath.Ext(name))
 	if ext == ".html" || ext == ".htm" {
 		return "private, no-cache"
 	}

@@ -209,6 +209,9 @@ func (p *corsPolicy) decorate(header http.Header, req *http.Request) {
 }
 
 func (p *corsPolicy) match(origin string) (string, bool) {
+	if p.origins["*"] && origin == "null" {
+		return "*", true
+	}
 	if !validOrigin(origin) {
 		return "", false
 	}

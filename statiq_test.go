@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -760,5 +761,190 @@ func TestUnavailableResponsesMatch(t *testing.T) {
 				t.Fatalf("unavailable response differed: missing=%d refused=%d", a.Code, b.Code)
 			}
 		})
+	}
+}
+
+func TestOpaqueOriginOnlyMatchesPublicWildcard(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	for _, tc := range []struct {
+		name string
+		cors *CORS
+		want string
+	}{
+		{"public", &CORS{AllowOrigins: []string{"*"}}, "*"},
+		{"explicit", &CORS{AllowOrigins: []string{"https://app.example.com"}, AllowCredentials: true}, ""},
+		{"regex", &CORS{AllowOriginRegex: []string{".*"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHandler(t, func(c *Config) { c.Root, c.CORS = root, tc.cors })
+			for _, method := range []string{http.MethodGet, http.MethodOptions} {
+				res := do(h, method, "/file.txt", map[string]string{
+					"Origin": "null", "Access-Control-Request-Method": "GET",
+				})
+				if got := res.Header().Get("Access-Control-Allow-Origin"); got != tc.want {
+					t.Errorf("%s: allow origin = %q, want %q", method, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestListingOnlyLinksServedNamesAndStylesDirectories(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	dir := filepath.Join(root, "sub")
+	if err := os.WriteFile(filepath.Join(dir, "report.dir"), []byte("a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.WriteFile(filepath.Join(dir, "part:one.txt"), []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, "part:two"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHandler(t, func(c *Config) { c.Root = root; c.EnableDirectoryListing = true })
+	res := do(h, http.MethodGet, "/sub/", nil)
+	body := res.Body.String()
+	if res.Code != http.StatusOK || !strings.Contains(body, "nested/") || strings.Contains(body, ">part:") {
+		t.Fatalf("unexpected directory listing: status=%d", res.Code)
+	}
+	idx := strings.Index(body, ">report.dir</span>")
+	if idx < 0 {
+		t.Fatal("ordinary file is missing from listing")
+	}
+	row := strings.LastIndex(body[:idx], "<li")
+	if row < 0 || !strings.Contains(body[row:idx], `data-kind="file"`) {
+		t.Error("report.dir was not marked as a regular file")
+	}
+}
+
+func TestCacheValuesAndIndexNamesValidated(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	for _, value := range []string{"no-store", "private,\tmax-age=60", "private\x00", "private\x1f", "private\x7f", "private\n"} {
+		for _, setting := range []string{"default", "extension"} {
+			cfg := CreateConfig()
+			cfg.Root = root
+			if setting == "default" {
+				cfg.DefaultCacheControl = value
+			} else {
+				cfg.CacheControl[".txt"] = value
+			}
+			_, err := New(context.Background(), nil, cfg, "statiq")
+			wantError := value != "no-store" && value != "private,\tmax-age=60"
+			if (err != nil) != wantError {
+				t.Errorf("%s, %q: err=%v, want error %v", setting, value, err, wantError)
+			}
+		}
+	}
+	cfg := CreateConfig()
+	cfg.Root = root
+	cfg.IndexFiles = []string{"index\x00.html"}
+	if _, err := New(context.Background(), nil, cfg, "statiq"); err == nil {
+		t.Fatal("invalid index file name accepted")
+	}
+}
+
+func TestLogicalNameControlsMIMEAndCache(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	if err := os.WriteFile(filepath.Join(root, "asset"), []byte("body{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("asset", filepath.Join(root, "style.css")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	h := newHandler(t, func(c *Config) {
+		c.Root = root
+		c.IndexFiles = []string{"style.css"}
+		c.CacheControl[".css"] = "no-store"
+	})
+	for _, target := range []string{"/style.css", "/"} {
+		res := do(h, http.MethodGet, target, nil)
+		if res.Code != http.StatusOK || !strings.HasPrefix(res.Header().Get("Content-Type"), "text/css") ||
+			res.Header().Get("Cache-Control") != "no-store" || res.Body.String() != "body{}" {
+			t.Errorf("%s: status=%d headers=%v", target, res.Code, res.Header())
+		}
+	}
+}
+
+func TestSPAOverrideAndAcceptFieldLines(t *testing.T) {
+	t.Parallel()
+	h := newHandler(t, func(c *Config) {
+		c.Root = fixture(t)
+		c.SPAMode = true
+		c.CacheControl["*"] = "no-store"
+	})
+	for _, tc := range []struct {
+		fields []string
+		code   int
+	}{
+		{[]string{"application/json", "text/html"}, 200},
+		{[]string{"application/json, text/html"}, 200},
+		{[]string{"text/html; q=0.001"}, 200},
+		{[]string{"text/html; q=1.000"}, 200},
+		{[]string{`text/html; q=""`}, 404},
+		{[]string{"text/html; q=1e-1"}, 404},
+		{[]string{"text/html; q=0.0001"}, 404},
+		{[]string{"text/html; q=1.001"}, 404},
+		{[]string{"text/html; q=0.000"}, 404},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+		for _, field := range tc.fields {
+			req.Header.Add("Accept", field)
+		}
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != tc.code || res.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("Accept=%q: status=%d cache=%q", tc.fields, res.Code, res.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestRegularFileCannotHaveChildren(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	for _, strict := range []bool{false, true} {
+		h := newHandler(t, func(c *Config) {
+			c.Root, c.DisableSymlinks, c.ErrorPage404 = root, strict, "404.html"
+		})
+		res := do(h, http.MethodGet, "/file.txt/child", nil)
+		if res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), "gone") {
+			t.Errorf("strict=%v: status=%d", strict, res.Code)
+		}
+	}
+}
+
+func TestStrictLinkPolicyChecksComponents(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	h := newHandler(t, func(c *Config) { c.Root = root; c.DisableSymlinks = true })
+	if res := do(h, http.MethodGet, "/sub/nested/b.txt", nil); res.Code != http.StatusOK {
+		t.Errorf("ordinary nested file returned %d", res.Code)
+	}
+	if err := os.Symlink("sub", filepath.Join(root, "alias")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if res := do(h, http.MethodGet, "/alias/a.txt", nil); res.Code != http.StatusNotFound {
+		t.Errorf("symlinked component returned %d", res.Code)
+	}
+}
+
+func TestStrictPolicyAllowsCaseInsensitiveIndex(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "Index.html"), []byte("site index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "index.html")); err != nil {
+		t.Skip("fixture filesystem is case sensitive")
+	}
+	h := newHandler(t, func(c *Config) { c.Root = root; c.DisableSymlinks = true })
+	res := do(h, http.MethodGet, "/", nil)
+	if res.Code != http.StatusOK || res.Body.String() != "site index" {
+		t.Errorf("case-insensitive index returned %d", res.Code)
 	}
 }

@@ -1,6 +1,6 @@
 .PHONY: check fmt vet test lint smoke vuln cover fuzz clean
 
-check: fmt vet test cover
+check: fmt vet cover
 
 fmt:
 	files=$$(gofmt -l *.go) && test -z "$$files"
@@ -20,7 +20,7 @@ smoke:
 vuln:
 	govulncheck ./...
 
-cover:
+cover: test
 	@total=$$(go tool cover -func coverage.out | awk '/^total:/ {gsub(/%/, "", $$3); print $$3}') && \
 		printf 'Statement coverage: %s%% (minimum 90%%)\n' "$$total" && \
 		awk -v coverage="$$total" 'BEGIN { exit !(coverage + 0 >= 90) }'

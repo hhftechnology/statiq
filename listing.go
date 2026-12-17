@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -246,7 +245,7 @@ func (h *handler) serveListing(rw http.ResponseWriter, req *http.Request, f *os.
 	entries := make([]listingEntry, 0, len(items))
 	var total int64
 	for _, item := range items {
-		if !item.IsDir() && !item.Mode().IsRegular() {
+		if !validServedName(item.Name()) || (!item.IsDir() && !item.Mode().IsRegular()) {
 			continue
 		}
 		entry := listingEntry{
@@ -264,9 +263,6 @@ func (h *handler) serveListing(rw http.ResponseWriter, req *http.Request, f *os.
 			entry.Size = "—"
 		} else {
 			total += item.Size()
-			if ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(item.Name())), "."); ext != "" {
-				entry.Kind = ext
-			}
 		}
 		entries = append(entries, entry)
 	}

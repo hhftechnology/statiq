@@ -116,7 +116,7 @@ pids+=("$!")
 status=""
 for _ in $(seq 1 600); do
   kill -0 "${pids[0]}" 2>/dev/null || break
-  status="$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 \
+  status="$(curl -q --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 2 \
     -H 'Host: files.test' "http://127.0.0.1:$http_port/file.txt" || true)"
   [[ "$status" == "200" ]] && break
   sleep 0.1
@@ -128,7 +128,7 @@ checks=0
 request() { # host, path, then curl args
   local host="$1" path="$2"
   shift 2
-  curl --noproxy '*' -s -D "$dir/headers" -o "$dir/body" -w '%{http_code}' --max-time 5 \
+  curl -q --noproxy '*' -s -D "$dir/headers" -o "$dir/body" -w '%{http_code}' --max-time 5 \
     -H "Host: $host" "$@" "http://127.0.0.1:$http_port$path"
 }
 expect() {

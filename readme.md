@@ -175,7 +175,26 @@ An eligible miss with `Accept: text/html` may return the shell. A missing script
 
 ### Directory listings
 
-Set `enableDirectoryListing: true` only where you intend to publish file names, sizes, and modification times. To try this locally, add a small directory without an index to your demo site's content. Do not point the plugin at the repository itself.
+Set `enableDirectoryListing: true` only where you intend to publish file names, sizes, and modification times. The Compose demo normally mounts just one HTML file. To try a listing, create a dedicated site directory from the repository root:
+
+```bash
+mkdir -p examples/compose/site/listing
+cp .assets/index.html examples/compose/site/index.html
+printf 'Example file\n' > examples/compose/site/listing/example.txt
+```
+
+In `examples/compose/compose.yml`, replace only the bind mount with the `/srv/www/index.html` target. Keep the plugin-source mount:
+
+```yaml
+- type: bind
+  source: ./site
+  target: /srv/www
+  read_only: true
+  bind:
+    create_host_path: false
+```
+
+Under the demo's `plugin.statiq` configuration in the same file, add `enableDirectoryListing: true` next to `disableSymlinks: true`. Run `docker compose -f examples/compose/compose.yml up -d` again and open [http://127.0.0.1:8080/listing/](http://127.0.0.1:8080/listing/). You should see `example.txt`. Mount only intended site content, not the repository itself.
 
 ## Cross-origin access
 
