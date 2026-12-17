@@ -29,7 +29,7 @@ const allowedMethods = "GET, HEAD, OPTIONS"
 // Config is the plugin configuration decoded from Traefik's dynamic
 // configuration.
 type Config struct {
-	// Root is the directory served to clients. It must exist at startup.
+	// Root is the required content directory. It must exist at startup.
 	Root string `json:"root,omitempty"`
 
 	// EnableDirectoryListing renders an HTML index for directories that hold
@@ -58,7 +58,7 @@ type Config struct {
 	// DefaultCacheControl is used when CacheControl holds no match.
 	DefaultCacheControl string `json:"defaultCacheControl,omitempty"`
 
-	// DisableSymlinks refuses to serve a file whose resolved path leaves Root.
+	// DisableSymlinks also refuses symlinks below Root that lead to in-site files.
 	DisableSymlinks bool `json:"disableSymlinks,omitempty"`
 
 	// CORS answers cross-origin requests from this middleware.
@@ -82,7 +82,6 @@ type CORS struct {
 // CreateConfig returns the defaults Traefik starts from.
 func CreateConfig() *Config {
 	return &Config{
-		Root:                   ".",
 		EnableDirectoryListing: false,
 		IndexFiles:             []string{"index.html", "index.htm"},
 		SPAMode:                false,
@@ -116,6 +115,9 @@ func New(_ context.Context, _ http.Handler, config *Config, _ string) (http.Hand
 		return nil, errors.New("statiq: configuration is required")
 	}
 
+	if strings.TrimSpace(config.Root) == "" {
+		return nil, errors.New("statiq: root is required")
+	}
 	root, err := filepath.Abs(config.Root)
 	if err != nil {
 		return nil, fmt.Errorf("statiq: resolve root %q: %w", config.Root, err)
@@ -132,6 +134,9 @@ func New(_ context.Context, _ http.Handler, config *Config, _ string) (http.Hand
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, fmt.Errorf("statiq: resolve canonical root: %w", err)
+	}
+	if filepath.Dir(root) == root {
+		return nil, errors.New("statiq: root must not be a filesystem root")
 	}
 
 	h := &handler{
@@ -302,10 +307,8 @@ func (h *handler) notFound(rw http.ResponseWriter, req *http.Request, upath stri
 		http.Error(rw, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
-	if errors.Is(cause, fs.ErrPermission) {
-		http.Error(rw, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-		return
-	}
+	// Inaccessible paths must look the same as missing paths, including any
+	// configured custom page or SPA fallback.
 	if h.spa && h.spaFallback(upath, req) && h.serveNamed(rw, req, h.spaIndex, http.StatusOK, "private, no-cache") {
 		return
 	}
@@ -368,10 +371,10 @@ func (h *handler) open(name string) (*os.File, fs.FileInfo, error) {
 	lexical := filepath.Join(h.root, filepath.FromSlash(relative))
 	resolved, err := filepath.EvalSymlinks(lexical)
 	if err != nil {
-		return nil, nil, err
+		// Broken or unresolvable links are unavailable site content.
+		return nil, nil, fs.ErrNotExist
 	}
-	rel, err := filepath.Rel(h.root, resolved)
-	if err != nil || !filepath.IsLocal(rel) || (h.noSymlinks && lexical != resolved) {
+	if !withinRoot(h.root, resolved) || (h.noSymlinks && lexical != resolved) {
 		return nil, nil, fs.ErrPermission
 	}
 	info, err := os.Stat(resolved) // #nosec G703 -- canonical path was verified relative to the operator-owned root above.
@@ -391,6 +394,11 @@ func (h *handler) open(name string) (*os.File, fs.FileInfo, error) {
 		return nil, nil, err
 	}
 	return file, info, nil
+}
+
+func withinRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func closeReadFile(file *os.File) {
@@ -488,7 +496,7 @@ func contentType(name string) string {
 }
 
 // relativePath validates a configuration value that names a file inside Root
-// and returns it as a rooted slash path that http.Dir accepts.
+// and returns it as a rooted URL path for open.
 func relativePath(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {

@@ -131,7 +131,7 @@ Restart Traefik after editing its static configuration. Check the logs for succe
 
 | Key | Default | Behavior |
 |---|---|---|
-| `root` | `.` | Existing content directory, relative to Traefik's working directory or absolute. Always set an explicit path in production. |
+| `root` | required | Existing content directory, relative to Traefik's working directory or absolute. The filesystem root is rejected, including a symlink that resolves to it. |
 | `enableDirectoryListing` | `false` | Show a directory listing when no index file is found. |
 | `indexFiles` | `[index.html, index.htm]` | Plain file names tried in order; no separators. |
 | `spaMode` | `false` | Return the HTML shell for eligible navigation misses. |
@@ -140,8 +140,10 @@ Restart Traefik after editing its static configuration. Check the logs for succe
 | `errorPage404` | empty | Optional existing regular file relative to `root`. It returns status `404` with `no-store`. |
 | `cacheControl` | `{}` | Extension-to-header map; `*` is the fallback key. |
 | `defaultCacheControl` | empty | Overrides built-in caching when neither the extension nor `*` matches. |
-| `disableSymlinks` | `false` | With `true`, do not follow symlinks below the configured root. Leaving it off does not authorize serving outside the root. |
+| `disableSymlinks` | `false` | With `true`, reject all symlinks below the configured root, even links to files inside the site. When `false`, only in-site symlinks are allowed. |
 | `cors` | unset | Optional browser cross-origin policy (see below). |
+
+Unavailable files and refused paths use the same missing-file response. As with any miss, an eligible SPA navigation may receive its shell. Paths containing colons or backslashes are not served on any platform.
 
 ### Caching and byte ranges
 
@@ -242,7 +244,7 @@ http:
 ## Security checklist
 
 - Serve **only intended content**. Mount an isolated, trusted site directory read-only. Do not use the container root, repository checkout, home directory, or a directory writable by other users. Review the source and build output for credentials and private files before serving them.
-- Keep the content tree controlled by the deployer. Filesystem checks are not a sandbox for hostile files or concurrent untrusted writers. Use `disableSymlinks: true` if your site does not need symlinks.
+- Keep the content tree controlled by the deployer. A read-only mount is not sufficient if another process can modify the same files or directories while Traefik is serving them. Do not serve an upload directory. See [Security reporting and deployment boundaries](SECURITY.md).
 - Statiq is not authentication. Restrict the entrypoint or use authentication middleware **before** Statiq. Use HTTPS for non-local access and avoid public directory listings unless intentional.
 - Files support `GET` and `HEAD`. `OPTIONS` is metadata-only; writes are not supported and other methods return `405`.
 
@@ -255,7 +257,7 @@ http:
 | Methods other than `GET`, `HEAD`, and `OPTIONS` get `405`. | Do not send application write traffic to the file router. |
 | HTML revalidates by default. | Review proxy and CDN cache rules. Use `defaultCacheControl` only if you need to restore a site-wide policy. |
 | SPA fallback is limited to HTML navigations and respects exclusions. | Request HTML for shell navigation and keep APIs and assets excluded. |
-| A missing root is an error, not an auto-created directory. | Check the mount, path and permissions before restarting Traefik. |
+| `root` is required and cannot be a filesystem root. Missing directories are not auto-created. | Set a dedicated content directory and check the mount and permissions before restarting Traefik. |
 | Index names cannot contain directory separators. | Use plain file names in `indexFiles` and root-relative paths for `spaIndex` and `errorPage404`. |
 | File access is confined to the site directory. | Move assets into the served tree instead of using links outside the root. |
 

@@ -43,6 +43,7 @@ printf '<h1>custom 404</h1>\n' > "$site/404.html"
 printf '<h1>spa shell</h1>\n' > "$site/spa-root/index.html"
 printf 'body{}' > "$site/assets/app.css"
 ln -s file.txt "$site/alias.txt"
+ln -s cycle.txt "$site/cycle.txt"
 
 port() {
   python3 - <<'PY'
@@ -233,7 +234,11 @@ expect "missing" 404 files.test /nope
 expect_body "  custom 404 body" "custom 404"
 expect_header "  404 is not cached" cache-control no-store
 expect_no_header "  404 has no ETag" etag
-expect "optional symlink refusal" 403 files.test /alias.txt
+expect "optional symlink refusal" 404 files.test /alias.txt
+expect_body "  refused alias uses custom 404" "custom 404"
+expect_header "  refused alias not cached" cache-control no-store
+expect "unresolvable site link" 404 files.test /cycle.txt
+expect_body "  cyclic link uses custom 404" "custom 404"
 expect "in-root symlink allowed" 200 app.test /alias.txt
 expect_body "  in-root content" "hello world"
 expect "spa route" 200 app.test /dashboard -H 'Accept: text/html'

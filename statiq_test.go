@@ -2,10 +2,12 @@ package v3
 
 import (
 	"context"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -359,7 +361,7 @@ func TestSymlinkSettingForSiteAlias(t *testing.T) {
 	for _, tc := range []struct {
 		strict bool
 		status int
-	}{{false, 200}, {true, 403}} {
+	}{{false, 200}, {true, http.StatusNotFound}} {
 		h := newHandler(t, func(c *Config) { c.Root = root; c.DisableSymlinks = tc.strict })
 		res := do(h, http.MethodGet, "/alias.txt", nil)
 		if res.Code != tc.status {
@@ -414,7 +416,7 @@ func TestConfigValidation(t *testing.T) {
 func TestCreateConfigDefaults(t *testing.T) {
 	t.Parallel()
 	cfg := CreateConfig()
-	if cfg.Root != "." {
+	if cfg.Root != "" {
 		t.Errorf("Root = %q", cfg.Root)
 	}
 	if len(cfg.IndexFiles) != 2 || cfg.IndexFiles[0] != "index.html" {
@@ -682,5 +684,81 @@ func TestPrivateCacheByDefault(t *testing.T) {
 		if got := res.Header().Get("Cache-Control"); got != tc.want {
 			t.Errorf("%s: cache policy %q, want %q", tc.target, got, tc.want)
 		}
+	}
+}
+
+func TestRootMustBeExplicitAndDedicated(t *testing.T) {
+	t.Parallel()
+	site := fixture(t)
+	volumeRoot := site
+	for filepath.Dir(volumeRoot) != volumeRoot {
+		volumeRoot = filepath.Dir(volumeRoot)
+	}
+	for _, tc := range []struct {
+		root    string
+		message string
+	}{
+		{"", "root is required"},
+		{" \t", "root is required"},
+		{volumeRoot, "root must not be a filesystem root"},
+	} {
+		cfg := CreateConfig()
+		cfg.Root = tc.root
+		if _, err := New(context.Background(), nil, cfg, "statiq"); err == nil || !strings.Contains(err.Error(), tc.message) {
+			t.Errorf("invalid root accepted or wrong error: %v; want %q", err, tc.message)
+		}
+	}
+	if got := do(newHandler(t, func(c *Config) { c.Root = site }), http.MethodGet, "/", nil); got.Code != http.StatusOK {
+		t.Errorf("explicit site root returned %d", got.Code)
+	}
+}
+
+func TestWithinRoot(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	root := filepath.Join(parent, "site")
+	for _, tc := range []struct {
+		path    string
+		allowed bool
+	}{
+		{root, true},
+		{filepath.Join(root, "assets", "logo.svg"), true},
+		{parent, false},
+		{filepath.Join(parent, "site-backup", "logo.svg"), false},
+	} {
+		if got := withinRoot(root, tc.path); got != tc.allowed {
+			t.Errorf("withinRoot(%q, %q) = %v, want %v", root, tc.path, got, tc.allowed)
+		}
+	}
+}
+
+func TestUnavailableResponsesMatch(t *testing.T) {
+	t.Parallel()
+	root := fixture(t)
+	for _, tc := range []struct {
+		name     string
+		page     string
+		spa      bool
+		wantCode int
+	}{
+		{"plain", "", false, http.StatusNotFound},
+		{"custom", "404.html", false, http.StatusNotFound},
+		{"navigation", "404.html", true, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := newHandler(t, func(c *Config) { c.Root, c.ErrorPage404, c.SPAMode = root, tc.page, tc.spa })
+			h, ok := result.(*handler)
+			if !ok {
+				t.Fatal("expected a Statiq handler")
+			}
+			req := httptest.NewRequest(http.MethodGet, "/unavailable", nil)
+			req.Header.Set("Accept", "text/html")
+			a, b := httptest.NewRecorder(), httptest.NewRecorder()
+			h.notFound(a, req, req.URL.Path, fs.ErrNotExist)
+			h.notFound(b, req, req.URL.Path, fs.ErrPermission)
+			if a.Code != tc.wantCode || b.Code != a.Code || b.Body.String() != a.Body.String() || !reflect.DeepEqual(b.Header(), a.Header()) {
+				t.Fatalf("unavailable response differed: missing=%d refused=%d", a.Code, b.Code)
+			}
+		})
 	}
 }
