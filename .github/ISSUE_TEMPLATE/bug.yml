@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a Statiq problem without sharing private information.
+title: "Bug: "
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Traefik, Statiq and Yaegi versions
+      placeholder: Traefik 3.8.2, Statiq v3.0.0, Yaegi v1
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation method
+      options:
+        - Traefik Plugin Catalog
+        - Local plugin
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Sanitized middleware and router configuration
+      description: Remove credentials, tokens, private hostnames and private paths before posting.
+      render: yaml
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Include the request method, expected behavior, status, relevant headers and the sanitized Traefik log.
+    validations:
+      required: true

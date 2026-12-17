@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, master]
+  pull_request:
+    branches: [dev, master]
+
+# Read-only by default; the release job asks for the one extra scope it needs.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+env:
+  GO_VERSION: "1.27.5"
+  GOTOOLCHAIN: local
+  TRAEFIK_VERSION: "3.8.2"
+  TRAEFIK_SHA256: f2e544f0d445b084085cedde63385810ad28713edecbc6f37969bceb7f407b34
+
+jobs:
+  verify:
+    name: Go, lint, security and Traefik
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      # A plugin's import path, go.mod module and documented moduleName must
+      # agree, or the catalog resolves it to the wrong tree.
+      - name: Check module and manifest
+        run: |
+          go mod tidy -diff
+          module="$(go list -m)"
+          test "$(sed -n 's/^import: //p' .traefik.yml)" = "$module"
+          sed -n 's/^[[:space:]]*moduleName:[[:space:]]*//p' readme.md | grep -Fx "$module"
+
+      # The release tooling decides what version ships. Test it before it can.
+      - name: Check scripts and release planning
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          python3 -m py_compile scripts/release-plan.py
+          bash scripts/test-release-plan.sh
+          bash scripts/test-publish-release.sh
+
+      - name: Format, vet, race and coverage
+        run: |
+          make check
+
+      - name: Fuzz root-relative path parsing
+        run: make fuzz
+
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+
+      - name: Vulnerability scan
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      # Compile the tests for both Linux targets; runtime checks follow.
+      - name: Build for Linux amd64 and arm64
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$RUNNER_TEMP/statiq-$arch.test" .
+          done
+
+      # The unit tests never boot Traefik, so the routing, CORS and header
+      # behaviour is asserted here against the real binary, once per runtime.
+      - name: Traefik routing tests (Yaegi v1 and v2)
+        run: |
+          archive="$RUNNER_TEMP/traefik.tar.gz"
+          curl -fLsS --retry 3 --max-time 120 -o "$archive" \
+            "https://github.com/traefik/traefik/releases/download/v${TRAEFIK_VERSION}/traefik_v${TRAEFIK_VERSION}_linux_amd64.tar.gz"
+          echo "${TRAEFIK_SHA256}  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" traefik
+          for runtime in v1 v2; do
+            TRAEFIK_BIN="$RUNNER_TEMP/traefik" YAEGI_RUNTIME="$runtime" make smoke
+          done
+
+  release:
+    name: Publish GitHub release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.forced
+    needs: verify
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: publish-master-release
+      queue: max
+    env:
+      RELEASE_SERIES: "3.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Three gates before a tag exists: the commit is still master, it is a
+      # merged pull request into master, and the tag is free.
+      - name: Publish only a verified merge to master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          master_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
+          if [[ "$master_sha" != "$GITHUB_SHA" ]]; then
+            echo "Superseded by a newer master commit; no release."
+            exit 0
+          fi
+          associated="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls")"
+          merged="$(jq -s --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            (add // []) | any(
+              .merged_at != null and .merge_commit_sha == $sha and
+              .base.ref == "master" and .base.repo.full_name == $repo
+            )' <<< "$associated")"
+          if [[ "$merged" != true ]]; then
+            echo "No verified PR merge into master for this commit; no release."
+            exit 0
+          fi
+          tag="$(python3 scripts/release-plan.py "$RELEASE_SERIES" "$GITHUB_SHA")"
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<'NOTES'
+          Statiq v3 adds native CORS, proper custom 404 responses, navigation-only SPA fallback, conditional requests, and root-confined file access.
+
+          **Breaking upgrade:** use `github.com/hhftechnology/statiq/v3` in Traefik. The content root must already exist. Only GET, HEAD and OPTIONS are supported. HTML revalidates by default, a custom 404 keeps status 404, and missing SPA asset requests do not receive the HTML shell. See the README for the upgrade checklist. A GitHub release is not proof that Traefik's catalog has indexed this exact module and version.
+          NOTES
+          bash scripts/publish-release.sh "$GITHUB_REPOSITORY" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$tag" "$GITHUB_SHA" "$notes"
