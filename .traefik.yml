@@ -1,22 +1,23 @@
 displayName: Statiq
 type: middleware
 iconPath: .assets/icon.png
-
-import: github.com/hhftechnology/statiq
-
+import: github.com/hhftechnology/statiq/v3
 summary: 'A feature-rich static file server inside Traefik'
-
 testData:
-  root: ./tmp/statiq-test/  # <-- Updated relative path
+  root: ./test_assets/sample_site
   enableDirectoryListing: false
   indexFiles:
     - index.html
-    - index.htm
   spaMode: false
   spaIndex: index.html
   errorPage404: ""
   cacheControl:
-    ".html": "max-age=3600"
-    ".css": "max-age=86400"
-    ".js": "max-age=86400"
-    "*": "max-age=3600"
+    ".html": "no-cache"
+    ".css": "public, max-age=31536000, immutable"
+  cors:
+    allowOrigins:
+      - "https://app.example.com"
+    allowMethods: [GET, HEAD, OPTIONS]
+    allowHeaders: [Content-Type, Range]
+    exposeHeaders: [ETag, Content-Length, Content-Range]
+    maxAge: 600

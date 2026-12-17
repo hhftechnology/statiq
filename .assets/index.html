@@ -1,116 +1,420 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Statiq Test Page</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            line-height: 1.6;
-            max-width: 800px;
-            margin: 0 auto;
-            padding: 20px;
-            color: #333;
-        }
-        header {
-            background-color: #4CAF50;
-            color: white;
-            padding: 1rem;
-            text-align: center;
-            border-radius: 5px;
-            margin-bottom: 20px;
-        }
-        section {
-            border: 1px solid #ddd;
-            padding: 20px;
-            margin-bottom: 20px;
-            border-radius: 5px;
-        }
-        h1, h2 {
-            color: #4CAF50;
-        }
-        button {
-            background-color: #4CAF50;
-            color: white;
-            border: none;
-            padding: 10px 15px;
-            border-radius: 4px;
-            cursor: pointer;
-        }
-        button:hover {
-            background-color: #45a049;
-        }
-        footer {
-            text-align: center;
-            margin-top: 30px;
-            padding: 10px;
-            background-color: #f1f1f1;
-            border-radius: 5px;
-        }
-        img {
-            max-width: 100%;
-            height: auto;
-            display: block;
-            margin: 20px auto;
-        }
-        .status {
-            padding: 10px;
-            margin-top: 10px;
-            border-radius: 5px;
-        }
-        .success {
-            background-color: #dff0d8;
-            color: #3c763d;
-        }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:,">
+<title>Statiq — static files served by Traefik</title>
+<meta name="description" content="Statiq is a Traefik v3 middleware that serves static files from inside the router. This page is served by it.">
+<style>
+:root{
+  color-scheme:dark light;
+  --bg:oklch(0.17 0.008 250);
+  --ink:oklch(0.95 0.005 250);
+  --muted:oklch(0.72 0.012 250);
+  --faint:oklch(0.69 0.012 250);
+  --line:color-mix(in oklab, var(--ink) 13%, transparent);
+  --accent:oklch(0.80 0.13 78);
+  --ok:oklch(0.78 0.13 150);
+  --bad:oklch(0.70 0.15 25);
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --dur:220ms;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+@media (prefers-color-scheme:light){
+  :root{
+    --bg:oklch(0.985 0.002 250);
+    --ink:oklch(0.23 0.008 250);
+    --muted:oklch(0.50 0.010 250);
+    --faint:oklch(0.51 0.008 250);
+    --line:color-mix(in oklab, var(--ink) 15%, transparent);
+    --accent:oklch(0.55 0.12 62);
+    --ok:oklch(0.52 0.13 150);
+    --bad:oklch(0.55 0.16 25);
+  }
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  min-height:100dvh;
+  background:var(--bg);
+  color:var(--ink);
+  font:400 15.5px/1.6 var(--sans);
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{width:min(940px,100%);margin:0 auto;padding:0 clamp(18px,4vw,32px) 96px}
+a{color:inherit}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+
+/* top bar */
+.bar{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:22px 0;
+  border-bottom:1px solid var(--line);
+}
+.mark{
+  font:600 13px/1 var(--mono);letter-spacing:.22em;text-transform:uppercase;
+  display:flex;align-items:center;gap:10px;
+}
+.mark b{font-weight:600}
+.chip{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:6px 10px;border:1px solid var(--line);border-radius:999px;
+  font:500 10.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+}
+.dot{position:relative;width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
+.dot::after{
+  content:"";position:absolute;inset:-4px;border-radius:50%;
+  border:1px solid currentColor;opacity:0;
+}
+.chip[data-state="up"] .dot{background:var(--ok);color:var(--ok)}
+.chip[data-state="up"] .dot::after{animation:ping 850ms var(--ease) 1}
+.chip[data-state="down"] .dot{background:var(--bad);color:var(--bad)}
+@keyframes ping{
+  0%{opacity:.7;transform:scale(.6)}
+  70%{opacity:0;transform:scale(1.5)}
+  100%{opacity:0;transform:scale(1.5)}
+}
+
+/* hero */
+.hero{padding:clamp(44px,8vw,88px) 0 clamp(28px,4vw,44px)}
+.eyebrow{
+  margin:0 0 18px;
+  font:500 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);
+}
+h1{
+  margin:0;
+  font-size:clamp(30px,6vw,54px);
+  line-height:1.06;
+  letter-spacing:-.03em;
+  font-weight:600;
+  text-wrap:balance;
+  max-width:20ch;
+}
+h1 em{font-style:normal;color:var(--muted)}
+.lede{
+  margin:22px 0 0;max-width:56ch;
+  font-size:clamp(15px,1.6vw,17px);
+  color:var(--muted);
+}
+.lede code{
+  font:500 .92em/1 var(--mono);color:var(--ink);
+  background:color-mix(in oklab,var(--ink) 7%,transparent);
+  padding:2px 5px;border-radius:3px;
+}
+
+/* sections */
+section{padding-top:clamp(34px,5vw,52px);border-top:1px solid var(--line)}
+.slab{
+  display:grid;grid-template-columns:56px minmax(0,1fr);gap:0 20px;align-items:start;
+}
+.num{
+  font:500 11px/1 var(--mono);letter-spacing:.1em;color:var(--faint);
+  padding-top:5px;
+}
+h2{
+  margin:0 0 4px;
+  font-size:15px;font-weight:600;letter-spacing:-.01em;
+}
+.hint{margin:0 0 22px;color:var(--faint);font-size:13.5px;max-width:60ch}
+
+/* response table */
+.facts{
+  margin:0;
+  display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);
+  gap:0;
+  border-top:1px solid var(--line);
+}
+.facts dt,.facts dd{
+  margin:0;
+  padding:11px 0;
+  border-bottom:1px solid color-mix(in oklab,var(--line) 55%,transparent);
+  min-width:0;
+}
+.facts dt{
+  font:400 11.5px/1.5 var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--faint);
+}
+.facts .v{
+  font:400 13px/1.5 var(--mono);color:var(--ink);
+  overflow-wrap:anywhere;
+  transition:color var(--dur) var(--ease);
+}
+.facts .v[data-empty="true"]{color:var(--faint)}
+
+/* probe buttons */
+.tools{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:22px}
+.btn{
+  appearance:none;
+  display:inline-flex;align-items:center;gap:9px;
+  padding:10px 15px;
+  border:1px solid var(--line);border-radius:6px;
+  background:transparent;color:var(--ink);
+  font:500 12.5px/1 var(--mono);letter-spacing:.02em;
+  cursor:pointer;
+  transition:border-color var(--dur) var(--ease),background-color var(--dur) var(--ease),transform 120ms var(--ease);
+}
+.btn:hover{border-color:color-mix(in oklab,var(--accent) 55%,var(--line));background:color-mix(in oklab,var(--ink) 5%,transparent)}
+.btn:active{transform:translateY(1px)}
+.btn .path{color:var(--faint)}
+.btn[aria-disabled="true"]{opacity:.7;cursor:progress}
+
+/* console */
+.console{
+  border:1px solid var(--line);border-radius:8px;
+  background:color-mix(in oklab,var(--ink) 3%,transparent);
+  overflow:hidden;
+}
+.console-head{
+  display:flex;justify-content:space-between;gap:12px;
+  padding:9px 14px;
+  border-bottom:1px solid var(--line);
+  font:500 10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);
+}
+.log{margin:0;padding:6px 0;list-style:none;min-height:96px}
+.log li{
+  display:grid;grid-template-columns:58px 62px minmax(0,1fr) auto;
+  gap:0 12px;align-items:baseline;
+  padding:7px 14px;
+  font:400 12.5px/1.5 var(--mono);
+  animation:slide var(--dur) var(--ease) both;
+}
+.log .m{color:var(--muted)}
+.log .s{font-weight:600}
+.log .s[data-ok="true"]{color:var(--ok)}
+.log .s[data-ok="false"]{color:var(--bad)}
+.log .u{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.log .t{color:var(--faint);font-variant-numeric:tabular-nums}
+@keyframes slide{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+.busy{height:2px;background:transparent;overflow:hidden}
+.busy[data-on="true"]{background:linear-gradient(90deg,transparent,var(--accent),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:scan 900ms linear 1}
+@keyframes scan{from{background-position:-40% 0}to{background-position:140% 0}}
+
+/* config */
+pre{
+  margin:0;padding:18px;
+  border:1px solid var(--line);border-radius:8px;
+  overflow-x:auto;
+  font:400 12.5px/1.75 var(--mono);
+  color:var(--muted);
+  background:color-mix(in oklab,var(--ink) 3%,transparent);
+}
+pre b{color:var(--ink);font-weight:500}
+pre i{color:var(--accent);font-style:normal}
+
+/* footer */
+footer{
+  margin-top:clamp(44px,7vw,72px);padding-top:22px;border-top:1px solid var(--line);
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;
+  font:400 10.5px/1.6 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);
+}
+footer a{text-decoration:none;border-bottom:1px solid var(--line);padding-bottom:1px;transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+footer a:hover{color:var(--accent);border-color:var(--accent)}
+
+/* entrance */
+.reveal{animation:rise 420ms var(--ease) both;animation-delay:var(--d,0ms)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+@media (max-width:620px){
+  .slab{grid-template-columns:minmax(0,1fr);gap:6px}
+  .num{padding-top:0}
+  .facts{grid-template-columns:minmax(0,1fr)}
+  .facts dt{padding-bottom:2px;border-bottom:0}
+  .facts dd{padding-top:0}
+  .bar{flex-wrap:wrap}
+  .log li{grid-template-columns:52px 56px minmax(0,1fr);gap:0 8px}
+  .log .t{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;transform:none!important}
+}
+</style>
 </head>
 <body>
-    <header>
-        <h1>Statiq Test Page</h1>
-        <p>Successfully serving static content with Traefik Statiq plugin!</p>
-    </header>
+<div class="wrap">
 
-    <section>
-        <h2>Server Information</h2>
-        <ul>
-            <li><strong>Page loaded at:</strong> <span id="loadTime"></span></li>
-            <li><strong>Browser:</strong> <span id="browser"></span></li>
-        </ul>
-    </section>
+  <header class="bar reveal">
+    <span class="mark"><b>Statiq</b> <span style="color:var(--faint)">/ traefik middleware</span></span>
+    <span class="chip" id="chip" role="status" data-state="wait">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="chipText">checking</span>
+    </span>
+  </header>
 
-    <section>
-        <h2>Interactive Test</h2>
-        <p>Click the button to verify JavaScript functionality:</p>
-        <button id="testButton">Test JavaScript</button>
-        <div id="status" class="status"></div>
-    </section>
+  <main>
+  <div class="hero">
+    <p class="eyebrow reveal" style="--d:60ms">Static file server</p>
+    <h1 class="reveal" style="--d:110ms">This page was served by Statiq <em>from inside Traefik.</em></h1>
+    <p class="lede reveal" style="--d:170ms">
+      No upstream container, no proxy hop. The middleware answered the request itself.
+      The panel below reads the real response headers for <code>/</code>. Try a missing file,
+      a metadata-only request, a byte range, or plain OPTIONS.
+    </p>
+  </div>
 
-    <section>
-        <h2>Image Test</h2>
-        <p>Below should be a placeholder image (real images would work too):</p>
-        <!-- Using a placeholder image service -->
-        <img src="https://via.placeholder.com/400x200?text=Statiq+Test+Image" alt="Test Image">
-        <p><small>Note: If custom images need to be tested, add them to your static directory.</small></p>
-    </section>
+  <section class="reveal" style="--d:220ms">
+    <div class="slab">
+      <span class="num">01</span>
+      <div>
+        <h2>Response for /</h2>
+        <p class="hint">Read from the live response, not from this page's markup.</p>
+        <dl class="facts">
+          <dt>Status</dt>       <dd class="v" id="f-status" data-empty="true">—</dd>
+          <dt>Content-Type</dt> <dd class="v" id="f-type" data-empty="true">—</dd>
+          <dt>Cache-Control</dt><dd class="v" id="f-cache" data-empty="true">—</dd>
+          <dt>ETag</dt>         <dd class="v" id="f-etag" data-empty="true">—</dd>
+          <dt>Time to headers</dt><dd class="v" id="f-ttfb" data-empty="true">—</dd>
+        </dl>
+      </div>
+    </div>
+  </section>
 
-    <footer>
-        <p>© 2025 Statiq Test Page | Traefik Plugin Demo</p>
-    </footer>
+  <section class="reveal" style="--d:270ms">
+    <div class="slab">
+      <span class="num">02</span>
+      <div>
+        <h2>Probe</h2>
+        <p class="hint">Each button issues one request and prints what came back.</p>
+        <div class="tools">
+          <button class="btn" type="button" data-path="/" data-label="GET">index <span class="path">/</span></button>
+          <button class="btn" type="button" data-path="/missing.html" data-label="GET">missing <span class="path">/missing.html</span></button>
+          <button class="btn" type="button" data-path="/" data-label="HEAD">head <span class="path">/</span></button>
+          <button class="btn" type="button" data-path="/" data-label="GET" data-range="bytes=0-31">range <span class="path">bytes 0–31</span></button>
+          <button class="btn" type="button" data-path="/" data-label="OPTIONS">options <span class="path">/</span></button>
+        </div>
+        <div class="console">
+          <div class="console-head"><span>request log</span><span id="count" role="status">0 requests</span></div>
+          <div class="busy" id="busy" data-on="false"></div>
+          <ul class="log" id="log" role="log" aria-label="Probe results"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
 
-    <script>
-        // Display page load time
-        document.getElementById('loadTime').textContent = new Date().toLocaleString();
+  <section class="reveal" style="--d:320ms">
+    <div class="slab">
+      <span class="num">03</span>
+      <div>
+        <h2>Cross-origin access</h2>
+        <p class="hint">Statiq can respond to cross-origin preflights without contacting an upstream. Plain OPTIONS above is not a CORS test.</p>
+<pre>middlewares:
+  statiq:
+    plugin:
+      statiq:
+        root: <i>"/srv/www"</i>
+        cors:
+          allowOrigins: [<i>"https://app.example.com"</i>]
+          allowMethods: [GET, HEAD, OPTIONS]
+          allowHeaders: [Content-Type, Range]
+          exposeHeaders: [ETag, Content-Length, Content-Range]
+          maxAge: 600</pre>
+      </div>
+    </div>
+  </section>
 
-        // Display browser information
-        document.getElementById('browser').textContent = navigator.userAgent;
+  </main>
 
-        // Add button functionality
-        document.getElementById('testButton').addEventListener('click', function() {
-            const status = document.getElementById('status');
-            status.textContent = 'JavaScript is working correctly!';
-            status.className = 'status success';
-        });
-    </script>
+  <footer class="reveal" style="--d:370ms">
+    <span>Apache-2.0</span>
+    <span><a href="https://github.com/hhftechnology/statiq">github.com/hhftechnology/statiq</a></span>
+  </footer>
+
+</div>
+<script>
+(function () {
+  var chip = document.getElementById('chip');
+  var chipText = document.getElementById('chipText');
+  var log = document.getElementById('log');
+  var busy = document.getElementById('busy');
+  var countEl = document.getElementById('count');
+  var count = 0;
+  var active = 0;
+
+  function set(id, value) {
+    var el = document.getElementById(id);
+    el.textContent = value;
+    el.removeAttribute('data-empty');
+  }
+
+  function setChip(state, text) {
+    chip.setAttribute('data-state', state);
+    chipText.textContent = text;
+  }
+
+  function ms(start) {
+    return Math.round(performance.now() - start) + ' ms';
+  }
+
+  function addRow(method, path, status, took) {
+    var li = document.createElement('li');
+    var m = document.createElement('span');
+    var s = document.createElement('span');
+    var u = document.createElement('span');
+    var t = document.createElement('span');
+    m.className = 'm';
+    s.className = 's';
+    u.className = 'u';
+    t.className = 't';
+    m.textContent = method;
+    s.textContent = status;
+    s.setAttribute('data-ok', String(status >= 200 && status < 400));
+    u.textContent = path;
+    t.textContent = took;
+    li.appendChild(m);
+    li.appendChild(s);
+    li.appendChild(u);
+    li.appendChild(t);
+    log.insertBefore(li, log.firstChild);
+    if (log.children.length > 12) log.lastElementChild.remove();
+    count += 1;
+    countEl.textContent = count === 1 ? '1 request' : count + ' requests';
+  }
+
+  function inspect() {
+    var start = performance.now();
+    fetch('/', { method: 'HEAD', cache: 'no-store', redirect: 'error' }).then(function (res) {
+      set('f-status', res.status + ' ' + res.statusText);
+      set('f-type', res.headers.get('content-type') || 'not set');
+      set('f-cache', res.headers.get('cache-control') || 'not set');
+      set('f-etag', res.headers.get('etag') || 'not set');
+      set('f-ttfb', ms(start));
+      setChip(res.ok ? 'up' : 'down', res.ok ? 'responding' : 'HTTP ' + res.status);
+    }).catch(function () {
+      setChip('down', 'unreachable');
+    });
+  }
+
+  function probe(button) {
+    var method = button.getAttribute('data-label');
+    var path = button.getAttribute('data-path');
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    var range = button.getAttribute('data-range');
+    var label = range ? path + ' [' + range + ']' : path;
+    var start = performance.now();
+    button.setAttribute('aria-disabled', 'true');
+    active += 1;
+    busy.setAttribute('data-on', 'true');
+    fetch(path, { method: method, cache: 'no-store', redirect: 'error',
+      headers: range ? { Range: range } : {} }).then(function (res) {
+      addRow(method, label, res.status, ms(start));
+      if (res.body) return res.body.cancel().catch(function () {});
+    }, function () {
+      addRow(method, label, 'ERR', ms(start));
+    }).finally(function () {
+      button.removeAttribute('aria-disabled');
+      active -= 1;
+      busy.setAttribute('data-on', String(active > 0));
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.btn'), function (button) {
+    button.addEventListener('click', function () { probe(button); });
+  });
+
+  inspect();
+}());
+</script>
 </body>
 </html>

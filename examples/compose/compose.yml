@@ -1,0 +1,47 @@
+name: statiq-demo
+
+services:
+  traefik:
+    image: traefik:v3.8.2
+    working_dir: /
+    command:
+      - --entrypoints.web.address=:8080
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --experimental.localplugins.statiq.modulename=github.com/hhftechnology/statiq/v3
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - type: bind
+        source: ./plugins-local
+        target: /plugins-local
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../.assets/index.html
+        target: /srv/www/index.html
+        read_only: true
+        bind:
+          create_host_path: false
+    configs:
+      - source: dynamic
+        target: /etc/traefik/dynamic.yml
+    security_opt:
+      - no-new-privileges:true
+
+configs:
+  dynamic:
+    content: |
+      http:
+        routers:
+          statiq:
+            entryPoints: [web]
+            rule: "PathPrefix(`/`)"
+            service: noop@internal
+            middlewares: [statiq]
+        middlewares:
+          statiq:
+            plugin:
+              statiq:
+                root: /srv/www
+                disableSymlinks: true
